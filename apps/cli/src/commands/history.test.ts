@@ -5,24 +5,33 @@ import type { SessionHistoryRecord } from "@cline/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportHistorySession } from "../session/history-export";
 import {
+	computeHistoryStats,
 	formatCheckpointDetail,
 	formatHistoryListLine,
 	mergeHistoryStatusRows,
 	runHistoryExport,
 	runHistoryList,
+	runHistorySearch,
+	runHistoryStats,
 } from "./history";
 
 vi.mock("../session/session", () => ({
 	listSessions: vi.fn(),
 	readSessionMessagesArtifact: vi.fn(),
+	searchSessions: vi.fn(),
 }));
 
-import { listSessions, readSessionMessagesArtifact } from "../session/session";
+import {
+	listSessions,
+	readSessionMessagesArtifact,
+	searchSessions,
+} from "../session/session";
 
 const mockedReadSessionMessagesArtifact = vi.mocked(
 	readSessionMessagesArtifact,
 );
 const mockedListSessions = vi.mocked(listSessions);
+const mockedSearchSessions = vi.mocked(searchSessions);
 
 function createHistoryRow(
 	overrides: Partial<SessionHistoryRecord> = {},
@@ -399,5 +408,196 @@ describe("runHistoryExport", () => {
 		expect(io.writeErr).toHaveBeenCalledWith(
 			"Session sess_missing not found or has no messages.json",
 		);
+	});
+
+	it("exports Markdown when --format md or a .md output path is passed", async () => {
+		tempDir = await mkdtemp(join(tmpdir(), "cline-history-export-md-"));
+		const outputPath = join(tempDir, "transcript.md");
+		mockedReadSessionMessagesArtifact.mockResolvedValue({
+			version: 1,
+			updated_at: "2026-09-01T00:00:00.000Z",
+			sessionId: "sess_md",
+			messages: [
+				{
+					id: "m1",
+					role: "user",
+					content: "Explain SessionHistorySearchService",
+				},
+				{
+					id: "m2",
+					role: "assistant",
+					content: "It indexes sessions with SQLite FTS5.",
+				},
+			],
+		});
+		const io = {
+			writeln: vi.fn(),
+			writeErr: vi.fn(),
+		};
+
+		const code = await runHistoryExport("sess_md", outputPath, "text", io);
+
+		expect(code).toBe(0);
+		const written = await readFile(outputPath, "utf8");
+		expect(written).toContain("# Conversation Export — sess_md");
+		expect(written).toContain("It indexes sessions with SQLite FTS5.");
+	});
+
+	it("rejects invalid --format values", async () => {
+		const io = {
+			writeln: vi.fn(),
+			writeErr: vi.fn(),
+		};
+
+		const code = await runHistoryExport("sess_1", undefined, "text", io, "xml");
+
+		expect(code).toBe(1);
+		expect(io.writeErr).toHaveBeenCalledWith(
+			'Invalid export format "xml" (expected "html", "md", or "json")',
+		);
+	});
+});
+
+describe("runHistorySearch", () => {
+	it("formats matching sessions in text mode and highlights FTS snippets", async () => {
+		mockedSearchSessions.mockResolvedValue([
+			{
+				sessionId: "sess_hit_1",
+				documentId: "sess_hit_1:2",
+				ordinal: 2,
+				role: "assistant",
+				startedAt: "2026-10-01T14:30:00.000Z",
+				workspaceRoot: "/tmp/workspace",
+				title: "Fix WebSocket hub crash",
+				snippet: "Added guard for missing [envelope] field",
+				score: 4.2,
+			},
+		]);
+		const io = {
+			writeln: vi.fn(),
+			writeErr: vi.fn(),
+		};
+
+		const code = await runHistorySearch({
+			query: "envelope",
+			limit: 10,
+			outputMode: "text",
+			io,
+		});
+
+		expect(code).toBe(0);
+		expect(mockedSearchSessions).toHaveBeenCalledWith("envelope", {
+			limit: 10,
+			workspaceRoot: undefined,
+		});
+		const output = io.writeln.mock.calls.map((call) => call[0]).join("\n");
+		expect(output).toContain("sess_hit_1");
+		expect(output).toContain("Fix WebSocket hub crash");
+		expect(output).toContain("envelope");
+	});
+
+	it("rejects an empty search query", async () => {
+		const io = {
+			writeln: vi.fn(),
+			writeErr: vi.fn(),
+		};
+
+		const code = await runHistorySearch({
+			query: "   ",
+			outputMode: "text",
+			io,
+		});
+
+		expect(code).toBe(1);
+		expect(io.writeErr).toHaveBeenCalledWith(
+			"history search requires a non-empty <query>",
+		);
+	});
+});
+
+describe("computeHistoryStats & runHistoryStats", () => {
+	it("aggregates status, cost, checkpoints, forks, models, and workspaces", () => {
+		const rows: SessionHistoryRecord[] = [
+			createHistoryRow({
+				sessionId: "s1",
+				status: "completed",
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				workspaceRoot: "/repo/a",
+				startedAt: "2026-12-05T10:00:00.000Z",
+				metadata: {
+					totalCost: 0.4,
+					checkpoint: {
+						history: [{ ref: "cp1", createdAt: 1, runCount: 1 }],
+					},
+				},
+			}),
+			createHistoryRow({
+				sessionId: "s2",
+				status: "failed",
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				workspaceRoot: "/repo/a",
+				startedAt: "2026-12-06T10:00:00.000Z",
+				metadata: {
+					totalCost: 0.1,
+					fork: { sourceSessionId: "s1" },
+				},
+			}),
+			createHistoryRow({
+				sessionId: "s3",
+				status: "completed",
+				provider: "openrouter",
+				model: "gpt-5",
+				workspaceRoot: "/repo/b",
+				startedAt: "2026-11-01T10:00:00.000Z",
+				metadata: {
+					totalCost: 0.25,
+				},
+			}),
+		];
+
+		const stats = computeHistoryStats(rows, {
+			windowDays: 7,
+			nowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+		});
+
+		expect(stats.totalSessions).toBe(2);
+		expect(stats.byStatus.completed).toBe(1);
+		expect(stats.byStatus.failed).toBe(1);
+		expect(stats.totalCost).toBeCloseTo(0.5, 5);
+		expect(stats.sessionsWithCheckpoints).toBe(1);
+		expect(stats.forkedSessions).toBe(1);
+		expect(stats.byModel[0]).toMatchObject({
+			key: "anthropic:claude-sonnet-4-6",
+			sessions: 2,
+			sharePercent: 100,
+		});
+	});
+
+	it("prints analytics summary in text mode", async () => {
+		mockedListSessions.mockResolvedValue([
+			createHistoryRow({
+				sessionId: "s1",
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				metadata: { totalCost: 0.15 },
+			}),
+		]);
+		const io = {
+			writeln: vi.fn(),
+			writeErr: vi.fn(),
+		};
+
+		const code = await runHistoryStats({
+			outputMode: "text",
+			io,
+		});
+
+		expect(code).toBe(0);
+		const output = io.writeln.mock.calls.map((call) => call[0]).join("\n");
+		expect(output).toContain("Session History Analytics");
+		expect(output).toContain("anthropic:claude-sonnet-4-6");
+		expect(output).toContain("$0.1500");
 	});
 });

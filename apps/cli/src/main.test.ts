@@ -102,6 +102,8 @@ const historyMocks = vi.hoisted(() => ({
 	runHistoryList: vi.fn<() => Promise<number>>(async () => 0),
 	runHistoryDelete: vi.fn(async () => 0),
 	runHistoryExport: vi.fn(async () => 0),
+	runHistorySearch: vi.fn(async () => 0),
+	runHistoryStats: vi.fn(async () => 0),
 	runHistoryUpdate: vi.fn(async () => 0),
 }));
 
@@ -1980,6 +1982,72 @@ describe("runCli lightweight command dispatch", () => {
 			}),
 			expect.anything(),
 		);
+	});
+
+	it("supports --json with piped stdin when no positional prompt is given", async () => {
+		mockState.runAgentCalls = 0;
+		runtimeMocks.runAgent.mockClear();
+		Object.defineProperty(process.stdin, "isTTY", {
+			value: false,
+			configurable: true,
+		});
+		Object.defineProperty(process.stdout, "isTTY", {
+			value: false,
+			configurable: true,
+		});
+		vi.mocked(fstatSync).mockReturnValue({
+			isFIFO: () => true,
+			isFile: () => false,
+		} as unknown as ReturnType<typeof fstatSync>);
+		vi.spyOn(process.stdin, Symbol.asyncIterator).mockImplementation(
+			async function* (): AsyncGenerator<Buffer, undefined> {
+				yield Buffer.from("explain this error\n");
+				return undefined;
+			},
+		);
+		process.argv = ["bun", "src/index.ts", "--json"];
+
+		const { runCli } = await import("./main");
+
+		await expect(runCli()).resolves.toBeUndefined();
+		expect(process.exitCode).toBeUndefined();
+		expect(runtimeMocks.runAgent).toHaveBeenCalledWith(
+			"explain this error",
+			expect.objectContaining({
+				outputMode: "json",
+			}),
+			expect.anything(),
+		);
+	});
+
+	it("rejects --json when piped stdin is empty", async () => {
+		mockState.runAgentCalls = 0;
+		runtimeMocks.runAgent.mockClear();
+		Object.defineProperty(process.stdin, "isTTY", {
+			value: false,
+			configurable: true,
+		});
+		Object.defineProperty(process.stdout, "isTTY", {
+			value: false,
+			configurable: true,
+		});
+		vi.mocked(fstatSync).mockReturnValue({
+			isFIFO: () => true,
+			isFile: () => false,
+		} as unknown as ReturnType<typeof fstatSync>);
+		vi.spyOn(process.stdin, Symbol.asyncIterator).mockImplementation(
+			async function* (): AsyncGenerator<Buffer, undefined> {
+				yield Buffer.from("   \n");
+				return undefined;
+			},
+		);
+		process.argv = ["bun", "src/index.ts", "--json"];
+
+		const { runCli } = await import("./main");
+
+		await expect(runCli()).resolves.toBeUndefined();
+		expect(process.exitCode).toBe(1);
+		expect(runtimeMocks.runAgent).not.toHaveBeenCalled();
 	});
 });
 

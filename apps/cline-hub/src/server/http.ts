@@ -1,4 +1,4 @@
-import { extname, join, normalize, relative } from "node:path";
+import { extname, isAbsolute, join, normalize, relative } from "node:path";
 import process from "node:process";
 
 export function createJsonResponse(payload: unknown, status = 200): Response {
@@ -129,12 +129,21 @@ export class WebviewAssets {
 	}
 
 	private resolveStaticPath(pathname: string): string | undefined {
-		const decoded = decodeURIComponent(pathname);
+		let decoded: string;
+		try {
+			decoded = decodeURIComponent(pathname);
+		} catch {
+			return undefined;
+		}
+		if (decoded.includes("\0")) {
+			return undefined;
+		}
 		const requested = decoded === "/" ? "/index.html" : decoded;
 		const normalized = normalize(requested).replace(/^(\.\.[/\\])+/, "");
 		const relativePath = normalized.replace(/^[/\\]+/, "");
 		const filePath = join(this.webviewDistDir, relativePath);
-		if (relative(this.webviewDistDir, filePath).startsWith("..")) {
+		const rel = relative(this.webviewDistDir, filePath);
+		if (rel.startsWith("..") || isAbsolute(rel)) {
 			return undefined;
 		}
 		return filePath;

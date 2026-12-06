@@ -822,6 +822,19 @@ export async function runInteractive(
 				format,
 				outputDirectory: config.cwd,
 			}),
+		onExportCurrentSession: async (format) => {
+			const activeSessionId = sessionRuntime.getActiveSessionId();
+			if (!activeSessionId) {
+				throw new Error(
+					"No active session to export yet. Send a prompt first or use /history to export a saved session.",
+				);
+			}
+			return await exportHistorySession({
+				sessionId: activeSessionId,
+				format,
+				outputDirectory: config.cwd,
+			});
+		},
 		onDeleteHistorySession: async (sessionId) => {
 			assertHistorySessionIsDeletable(
 				sessionId,

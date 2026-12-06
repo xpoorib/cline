@@ -404,4 +404,27 @@ describe("SessionHistorySearchService", () => {
 		}
 		await service.dispose();
 	});
+
+	it("safely ignores refresh, search, and remove calls after dispose", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "cline-session-search-"));
+		tempDirs.push(dir);
+		const service = new SessionHistorySearchService(
+			{
+				listSessions: async () => [session()],
+				readSessionMessages: async () => [
+					{ role: "user", content: "post-dispose safety check" },
+				],
+			},
+			{ dbPath: join(dir, "search.db") },
+		);
+
+		await service.refreshNow();
+		expect(service.isAvailable()).toBe(true);
+		await service.dispose();
+
+		expect(service.isAvailable()).toBe(false);
+		await expect(service.refreshNow()).resolves.toBeUndefined();
+		expect(service.search({ query: "safety" })).toEqual([]);
+		expect(() => service.removeSession("session-1")).not.toThrow();
+	});
 });

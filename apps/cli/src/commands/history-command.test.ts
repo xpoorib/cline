@@ -5,6 +5,8 @@ const historyMocks = vi.hoisted(() => ({
 	runHistoryDelete: vi.fn(async () => 0),
 	runHistoryExport: vi.fn(async () => 0),
 	runHistoryList: vi.fn(async () => 0),
+	runHistorySearch: vi.fn(async () => 0),
+	runHistoryStats: vi.fn(async () => 0),
 	runHistoryUpdate: vi.fn(async () => 0),
 }));
 
@@ -99,5 +101,60 @@ describe("registerHistoryCommand", () => {
 		);
 		expect(historyMocks.runHistoryDelete).not.toHaveBeenCalled();
 		expect(setExitCode).toHaveBeenCalledWith(1);
+	});
+
+	it("dispatches history search with multi-word queries and options", async () => {
+		const { program, io, setExitCode } = createHarness(false);
+
+		await program.parseAsync(
+			["history", "search", "websocket", "envelope", "--limit", "5", "--json"],
+			{ from: "user" },
+		);
+
+		expect(historyMocks.runHistorySearch).toHaveBeenCalledWith({
+			query: "websocket envelope",
+			limit: 5,
+			workspaceRoot: undefined,
+			here: false,
+			outputMode: "json",
+			io,
+		});
+		expect(setExitCode).toHaveBeenCalledWith(0);
+	});
+
+	it("dispatches history stats with --days and --workspace", async () => {
+		const { program, io, setExitCode } = createHarness(false);
+
+		await program.parseAsync(
+			["history", "stats", "--days", "14", "--workspace", "/tmp/proj"],
+			{ from: "user" },
+		);
+
+		expect(historyMocks.runHistoryStats).toHaveBeenCalledWith({
+			days: 14,
+			limit: 500,
+			workspaceRoot: "/tmp/proj",
+			here: false,
+			outputMode: "text",
+			io,
+		});
+		expect(setExitCode).toHaveBeenCalledWith(0);
+	});
+
+	it("passes --format to runHistoryExport when explicitly provided", async () => {
+		const { program, io, setExitCode } = createHarness(false);
+
+		await program.parseAsync(["history", "export", "sess_42", "-f", "md"], {
+			from: "user",
+		});
+
+		expect(historyMocks.runHistoryExport).toHaveBeenCalledWith(
+			"sess_42",
+			undefined,
+			"text",
+			io,
+			"md",
+		);
+		expect(setExitCode).toHaveBeenCalledWith(0);
 	});
 });

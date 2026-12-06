@@ -304,7 +304,7 @@ describe("slash command registry", () => {
 		).toContain("settings");
 	});
 
-	it("always exposes the account command", () => {
+	it("always exposes the account and export commands", () => {
 		const registry = buildSlashCommandRegistry({});
 
 		expect(resolveSlashCommand(registry, "account")).toMatchObject({
@@ -312,8 +312,15 @@ describe("slash command registry", () => {
 			execution: "local",
 			visible: true,
 		});
+		expect(resolveSlashCommand(registry, "export")).toMatchObject({
+			source: "tui",
+			execution: "local",
+			description: "Export current conversation (md, html, json)",
+			visible: true,
+			selectable: true,
+		});
 		expect(
 			getVisibleSystemSlashCommands(registry).map((command) => command.name),
-		).toContain("account");
+		).toEqual(expect.arrayContaining(["account", "export"]));
 	});
 });

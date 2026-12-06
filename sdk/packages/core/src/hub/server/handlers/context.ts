@@ -165,7 +165,9 @@ export function extractSessionId(envelope: HubCommandEnvelope): string {
 	if (typeof envelope.payload?.sessionId === "string") {
 		return envelope.payload.sessionId.trim();
 	}
-	return envelope.sessionId?.trim() ?? "";
+	return typeof envelope.sessionId === "string"
+		? envelope.sessionId.trim()
+		: "";
 }
 
 export function buildHubEvent(

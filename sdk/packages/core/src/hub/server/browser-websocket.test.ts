@@ -955,4 +955,58 @@ describe("BrowserWebSocketHubAdapter", () => {
 			);
 		expect(delivered).toHaveLength(2);
 	});
+
+	it("ignores command frames missing an envelope and rejects non-string clientId cleanly", async () => {
+		const transport = {
+			command: vi.fn(
+				async (envelope: HubCommandEnvelope): Promise<HubReplyEnvelope> => ({
+					version: "v1",
+					requestId: envelope.requestId,
+					ok: true,
+				}),
+			),
+			subscribe: vi.fn(),
+		};
+		const socket = createSocket();
+		const detach = new BrowserWebSocketHubAdapter(transport).attach(socket);
+		try {
+			// Command frame without envelope must not throw an unhandled rejection
+			socket.emitMessage(JSON.stringify({ kind: "command" }));
+			socket.emitMessage(JSON.stringify({ kind: "command", envelope: null }));
+
+			// Register valid client, then send command with non-string clientId
+			socket.emitMessage(
+				JSON.stringify({
+					kind: "command",
+					envelope: {
+						version: "v1",
+						requestId: "reg-1",
+						clientId: "client-1",
+						command: "client.register",
+						payload: { clientId: "client-1" },
+					},
+				}),
+			);
+			await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
+
+			socket.emitMessage(
+				JSON.stringify({
+					kind: "command",
+					envelope: {
+						version: "v1",
+						requestId: "bad-client-type",
+						clientId: 12345,
+						command: "session.list",
+					},
+				}),
+			);
+			await vi.waitFor(() => expect(socket.sent).toHaveLength(2));
+			const mismatchReply = JSON.parse(socket.sent[1])
+				.envelope as HubReplyEnvelope;
+			expect(mismatchReply.ok).toBe(false);
+			expect(mismatchReply.error?.code).toBe("client_authority_mismatch");
+		} finally {
+			detach();
+		}
+	});
 });

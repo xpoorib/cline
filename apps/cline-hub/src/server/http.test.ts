@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isWebviewRoute, normalizeWebviewIndexHtml } from "./http";
+import {
+	isWebviewRoute,
+	normalizeWebviewIndexHtml,
+	WebviewAssets,
+} from "./http";
 
 describe("isWebviewRoute", () => {
 	it.each([
@@ -50,5 +54,17 @@ describe("normalizeWebviewIndexHtml", () => {
 
 		expect(normalized).toContain('id="cline-hub-theme-bootstrap"');
 		expect(normalizeWebviewIndexHtml(normalized)).toBe(normalized);
+	});
+});
+
+describe("WebviewAssets.serve", () => {
+	it("returns 404 instead of throwing on malformed percent-encoded or null-byte paths", async () => {
+		const assets = new WebviewAssets("/tmp/nonexistent-webview-dist");
+
+		const malformed = await assets.serve("/%E0%A4%A");
+		expect(malformed.status).toBe(404);
+
+		const nullByte = await assets.serve("/assets/%00index.js");
+		expect(nullByte.status).toBe(404);
 	});
 });

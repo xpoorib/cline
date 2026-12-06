@@ -3093,9 +3093,9 @@ describe("listLocalProviders", () => {
 		);
 
 		expect(openai?.modelList?.length).toBeGreaterThan(0);
-		expect(
-			openai?.modelList?.some((model) => model.id === "gpt-5.5"),
-		).toBe(true);
+		expect(openai?.modelList?.some((model) => model.id === "gpt-5.5")).toBe(
+			true,
+		);
 	});
 
 	it("exposes provider-specific config fields for Vertex", async () => {

@@ -18,6 +18,7 @@ import { shouldShowCliUsageCost } from "../../utils/usage-cost-display";
 import { useDialogPalette } from "../hooks/use-theme";
 import {
 	buildHistoryFooterText,
+	filterHistoryRows,
 	HISTORY_EXPORT_OPTIONS,
 	type HistoryExportPickerState,
 	resolveHistoryExportPickerAction,
@@ -55,6 +56,8 @@ function formatRelativeDate(dateStr: string): string {
 const MAX_VISIBLE = 12;
 const DEFAULT_REFRESH_INTERVAL_MS = 2000;
 
+export { filterHistoryRows };
+
 type HistoryListActions = {
 	onResolve: (sessionId: string) => void;
 	onDismiss: () => void;
@@ -67,6 +70,7 @@ type HistoryListActions = {
 
 type HistoryKeyEvent = {
 	name?: string;
+	sequence?: string;
 	ctrl?: boolean;
 	shift?: boolean;
 };
@@ -107,9 +111,15 @@ function HistoryListContent({
 	const [loading, setLoading] = useState(loadRows);
 	const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 	const [statusMessage, setStatusMessage] = useState<string | null>(null);
+	const [filterQuery, setFilterQuery] = useState("");
+	const [isFiltering, setIsFiltering] = useState(false);
 	const [exportPicker, setExportPickerState] =
 		useState<HistoryExportPickerState | null>(null);
 	const exportPickerRef = useRef(exportPicker);
+	const isFilteringRef = useRef(isFiltering);
+	isFilteringRef.current = isFiltering;
+	const filterQueryRef = useRef(filterQuery);
+	filterQueryRef.current = filterQuery;
 	const handlerRef = useRef<(key: HistoryKeyEvent | undefined) => void>(
 		() => {},
 	);
@@ -187,24 +197,28 @@ function HistoryListContent({
 		};
 	}, [initialRows, loadRows, refreshIntervalMs, refreshRows]);
 
-	const safeSelected = Math.min(selected, Math.max(0, rows.length - 1));
+	const filteredRows = useMemo(
+		() => filterHistoryRows(rows, filterQuery),
+		[rows, filterQuery],
+	);
+	const safeSelected = Math.min(selected, Math.max(0, filteredRows.length - 1));
 	const titleMaxLen = Math.max(20, width - 44);
 
-	const rowsRef = useRef(rows);
-	rowsRef.current = rows;
+	const rowsRef = useRef(filteredRows);
+	rowsRef.current = filteredRows;
 	const selectedRef = useRef(safeSelected);
 	selectedRef.current = safeSelected;
 
 	const window = useMemo(() => {
-		if (rows.length <= MAX_VISIBLE) {
-			return { items: rows, startIndex: 0 };
+		if (filteredRows.length <= MAX_VISIBLE) {
+			return { items: filteredRows, startIndex: 0 };
 		}
 		const half = Math.floor(MAX_VISIBLE / 2);
 		let start = Math.max(0, safeSelected - half);
-		const end = Math.min(rows.length, start + MAX_VISIBLE);
+		const end = Math.min(filteredRows.length, start + MAX_VISIBLE);
 		if (end - start < MAX_VISIBLE) start = Math.max(0, end - MAX_VISIBLE);
-		return { items: rows.slice(start, end), startIndex: start };
-	}, [rows, safeSelected]);
+		return { items: filteredRows.slice(start, end), startIndex: start };
+	}, [filteredRows, safeSelected]);
 
 	const exportSelectedSession = (
 		sessionId: string,
@@ -280,7 +294,25 @@ function HistoryListContent({
 		}
 
 		if (key.name === "escape") {
+			if (isFilteringRef.current || filterQueryRef.current.length > 0) {
+				setIsFiltering(false);
+				setFilterQuery("");
+				setSelected(0);
+				return;
+			}
 			onDismiss();
+			return;
+		}
+		if (
+			!isFilteringRef.current &&
+			(key.name === "slash" || key.sequence === "/")
+		) {
+			setStatusMessage(null);
+			setIsFiltering(true);
+			return;
+		}
+		if (isFilteringRef.current && key.name === "tab") {
+			setIsFiltering(false);
 			return;
 		}
 		if (key.name === "return" || key.name === "enter") {
@@ -293,6 +325,7 @@ function HistoryListContent({
 			setStatusMessage(null);
 			setSelected((s) => {
 				const len = rowsRef.current.length;
+				if (len === 0) return 0;
 				return s <= 0 ? len - 1 : s - 1;
 			});
 			return;
@@ -301,18 +334,19 @@ function HistoryListContent({
 			setStatusMessage(null);
 			setSelected((s) => {
 				const len = rowsRef.current.length;
+				if (len === 0) return 0;
 				return s >= len - 1 ? 0 : s + 1;
 			});
 			return;
 		}
-		if (key.name === "left") {
+		if (!isFilteringRef.current && key.name === "left") {
 			const row = rowsRef.current[selectedRef.current];
 			if (row?.sessionId && onDelete) {
 				setConfirmDelete(row.sessionId);
 			}
 			return;
 		}
-		if (key.name === "right") {
+		if (!isFilteringRef.current && key.name === "right") {
 			const row = rowsRef.current[selectedRef.current];
 			if (row?.sessionId && onExport) {
 				setStatusMessage(null);
@@ -396,12 +430,16 @@ function HistoryListContent({
 	}
 
 	const aboveCount = window.startIndex;
-	const belowCount = rows.length - window.startIndex - window.items.length;
+	const belowCount =
+		filteredRows.length - window.startIndex - window.items.length;
+	const hasActiveFilter = isFiltering || filterQuery.trim().length > 0;
 	const resolvedFooterText =
 		footerText ??
 		buildHistoryFooterText({
 			canDelete: onDelete !== undefined,
 			canExport: onExport !== undefined,
+			canSearch: true,
+			isFiltering: hasActiveFilter,
 		});
 
 	return (
@@ -410,7 +448,32 @@ function HistoryListContent({
 				{confirmDelete ? "Delete this session? (y/n)" : title}
 			</text>
 
+			{hasActiveFilter && (
+				<box
+					border
+					borderStyle="rounded"
+					borderColor={isFiltering ? undefined : "gray"}
+					paddingX={1}
+					marginTop={1}
+					width="100%"
+				>
+					<input
+						value={filterQuery}
+						onInput={(value: string) => {
+							setFilterQuery(value);
+							setSelected(0);
+						}}
+						placeholder="Filter sessions by title, prompt, model, or ID..."
+						flexGrow={1}
+						focused={isFiltering}
+					/>
+				</box>
+			)}
+
 			<box flexDirection="column" marginTop={1}>
+				{filteredRows.length === 0 ? (
+					<text fg="gray">No matching sessions for "{filterQuery}".</text>
+				) : null}
 				{aboveCount > 0 && (
 					<text fg="gray">
 						{"\u25b2 "}
