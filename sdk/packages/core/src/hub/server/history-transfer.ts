@@ -88,6 +88,14 @@ export class HistoryTransferPool {
 			}
 		}
 
+		if (
+			(envelope.sessionId !== undefined &&
+				typeof envelope.sessionId !== "string") ||
+			(envelope.payload?.sessionId !== undefined &&
+				typeof envelope.payload.sessionId !== "string")
+		) {
+			throw new Error("Chunked history session ID must be a string");
+		}
 		const sessionId = extractSessionId(envelope);
 		const initialRequestId = envelope.requestId;
 		if (typeof initialRequestId !== "string" || !initialRequestId.trim()) {

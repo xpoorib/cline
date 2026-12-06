@@ -2,6 +2,10 @@ import { useTerminalDimensions } from "@opentui/react";
 import type { ChoiceContext } from "@opentui-ui/dialog";
 import { useDialog } from "@opentui-ui/dialog/react";
 import { useCallback } from "react";
+import {
+	type HistoryExportFormat,
+	parseHistoryExportFormat,
+} from "../../session/history-export";
 import type { SlashCommandRegistry } from "../commands/slash-command-registry";
 import { resolveSlashCommand } from "../commands/slash-command-registry";
 import { ForkConfirmContent } from "../components/dialogs/fork-confirm";
@@ -29,6 +33,7 @@ export function useLocalCommandActions(input: {
 	onClearConversation: () => Promise<void>;
 	onResumeSession: TuiProps["onResumeSession"];
 	onExportHistorySession: TuiProps["onExportHistorySession"];
+	onExportCurrentSession?: TuiProps["onExportCurrentSession"];
 	onDeleteHistorySession: TuiProps["onDeleteHistorySession"];
 	onCompact: TuiProps["onCompact"];
 	onFork: TuiProps["onFork"];
@@ -52,6 +57,7 @@ export function useLocalCommandActions(input: {
 		onClearConversation,
 		onResumeSession,
 		onExportHistorySession,
+		onExportCurrentSession,
 		onDeleteHistorySession,
 		onCompact,
 		onFork,
@@ -214,6 +220,46 @@ export function useLocalCommandActions(input: {
 		}
 	}, [canForkSession, dialog, onFork, refocusTextarea, session]);
 
+	const runExport = useCallback(
+		async (rawFormat?: string) => {
+			if (!onExportCurrentSession) {
+				session.appendEntry({
+					kind: "error",
+					text: "Session export is not available in this context.",
+				});
+				refocusTextarea();
+				return;
+			}
+			let format: HistoryExportFormat = "md";
+			if (rawFormat) {
+				const parsed = parseHistoryExportFormat(rawFormat);
+				if (!parsed) {
+					session.appendEntry({
+						kind: "error",
+						text: `Invalid export format "${rawFormat}". Expected "md", "html", or "json" (e.g. /export md).`,
+					});
+					refocusTextarea();
+					return;
+				}
+				format = parsed;
+			}
+			try {
+				const targetPath = await onExportCurrentSession(format);
+				session.appendEntry({
+					kind: "status",
+					text: `Exported session as ${format.toUpperCase()} to ${targetPath}`,
+				});
+			} catch (error) {
+				session.appendEntry({
+					kind: "error",
+					text: `Export failed: ${error instanceof Error ? error.message : String(error)}`,
+				});
+			}
+			refocusTextarea();
+		},
+		[onExportCurrentSession, refocusTextarea, session],
+	);
+
 	const handleSlashCommand = useCallback(
 		(command: string, invocation?: LocalSlashCommandInvocation) => {
 			const resolved = resolveSlashCommand(slashCommandRegistry, command);
@@ -232,6 +278,7 @@ export function useLocalCommandActions(input: {
 				openThemePicker,
 				runCompact,
 				runFork,
+				runExport,
 				runUndo: onUndo,
 				clearConversation: onClearConversation,
 				openHelp,
@@ -252,6 +299,7 @@ export function useLocalCommandActions(input: {
 			openSkills,
 			openThemePicker,
 			runCompact,
+			runExport,
 			runFork,
 			session.isRunning,
 			slashCommandRegistry,

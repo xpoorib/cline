@@ -244,14 +244,30 @@ describe("parseArgs", () => {
 		const parsed = parseArgs(["-t", "30"]);
 		expect(parsed.timeoutSeconds).toBe(30);
 
+		const noTimeout = parseArgs(["--timeout", "0"]);
+		expect(noTimeout.timeoutSeconds).toBeUndefined();
+		expect(noTimeout.invalidTimeoutSeconds).toBeUndefined();
+
 		const invalid = parseArgs(["--timeout", "abc"]);
 		expect(invalid.invalidTimeoutSeconds).toBe("abc");
+
+		const trailingUnit = parseArgs(["--timeout", "10ms"]);
+		expect(trailingUnit.timeoutSeconds).toBeUndefined();
+		expect(trailingUnit.invalidTimeoutSeconds).toBe("10ms");
+
+		const fractional = parseArgs(["--timeout", "1.5"]);
+		expect(fractional.timeoutSeconds).toBeUndefined();
+		expect(fractional.invalidTimeoutSeconds).toBe("1.5");
 	});
 
 	it("records invalid --retries values", () => {
 		const parsed = parseArgs(["--retries", "0"]);
 		expect(parsed.retries).toBeUndefined();
 		expect(parsed.invalidRetries).toBe("0");
+
+		const trailingGarbage = parseArgs(["--retries", "3x"]);
+		expect(trailingGarbage.retries).toBeUndefined();
+		expect(trailingGarbage.invalidRetries).toBe("3x");
 	});
 });
 

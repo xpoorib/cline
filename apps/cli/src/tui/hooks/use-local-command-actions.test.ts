@@ -148,6 +148,31 @@ describe("runLocalSlashCommandAction", () => {
 		expect(settled).toBe(true);
 	});
 
+	it("dispatches export with an optional format argument from invocation", async () => {
+		const runExport = vi.fn(async () => {});
+		const actions = makeActions({ runExport });
+
+		expect(
+			await runLocalSlashCommandAction({
+				name: "export",
+				...actions,
+			}),
+		).toBe(true);
+		expect(runExport).toHaveBeenLastCalledWith(undefined);
+
+		expect(
+			await runLocalSlashCommandAction({
+				name: "export",
+				invocation: {
+					text: "/export html",
+					cursorOffset: "/export html".length,
+				},
+				...actions,
+			}),
+		).toBe(true);
+		expect(runExport).toHaveBeenLastCalledWith("html");
+	});
+
 	it("exits Cline with quit", () => {
 		vi.useFakeTimers();
 		const exitCline = vi.fn();

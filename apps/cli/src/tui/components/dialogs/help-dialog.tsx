@@ -173,7 +173,13 @@ const HELP_ROWS: HelpRow[] = [
 		kind: "entry",
 		id: "c-history",
 		key: "/history",
-		desc: "View and resume past sessions",
+		desc: "View, filter (/), and resume past sessions",
+	},
+	{
+		kind: "entry",
+		id: "c-export",
+		key: "/export [fmt]",
+		desc: "Export current session as md, html, or json",
 	},
 	{
 		kind: "entry",

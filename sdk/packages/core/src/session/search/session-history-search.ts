@@ -176,7 +176,7 @@ function initializeSearchDatabase(dbPath: string): {
 }
 
 export class SessionHistorySearchService {
-	private readonly db: SqliteDb | undefined;
+	private db: SqliteDb | undefined;
 	private readonly initializationError: unknown | undefined;
 	private readonly intervalMs: number;
 	private readonly removedDuringRefresh = new Set<string>();
@@ -184,6 +184,7 @@ export class SessionHistorySearchService {
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private refreshPromise: Promise<void> | undefined;
 	private readyPromise: Promise<void> = Promise.resolve();
+	private disposed = false;
 
 	constructor(
 		private readonly host: Pick<
@@ -202,7 +203,16 @@ export class SessionHistorySearchService {
 	}
 
 	start(): void {
-		if (!this.db) return;
+		if (
+			this.disposed ||
+			!this.db ||
+			typeof this.host.listSessions !== "function"
+		) {
+			return;
+		}
+		if (this.timer) {
+			clearInterval(this.timer);
+		}
 		this.readyPromise = this.refreshNow();
 		void this.readyPromise.catch((error) =>
 			console.warn("[hub] session search indexing failed", error),
@@ -216,15 +226,20 @@ export class SessionHistorySearchService {
 	}
 
 	async dispose(): Promise<void> {
+		this.disposed = true;
 		if (this.timer) clearInterval(this.timer);
 		this.timer = undefined;
 		await this.refreshPromise?.catch(() => undefined);
-		this.db?.close?.();
+		const db = this.db;
+		this.db = undefined;
+		db?.close?.();
 	}
 
 	refreshNow(): Promise<void> {
 		const db = this.db;
-		if (!db) return Promise.resolve();
+		if (this.disposed || !db || typeof this.host.listSessions !== "function") {
+			return Promise.resolve();
+		}
 		if (!this.refreshPromise) {
 			this.refreshPromise = this.reconcile(db).finally(() => {
 				this.removedDuringRefresh.clear();
@@ -241,7 +256,7 @@ export class SessionHistorySearchService {
 	 */
 	removeSession(sessionId: string): void {
 		const db = this.db;
-		if (!db) return;
+		if (this.disposed || !db) return;
 		const normalized = sessionId.trim();
 		if (!normalized) return;
 		if (this.refreshPromise) this.removedDuringRefresh.add(normalized);
@@ -261,7 +276,7 @@ export class SessionHistorySearchService {
 	}
 
 	isAvailable(): boolean {
-		return this.db !== undefined;
+		return !this.disposed && this.db !== undefined;
 	}
 
 	getInitializationError(): unknown | undefined {
@@ -270,7 +285,7 @@ export class SessionHistorySearchService {
 
 	search(input: SessionSearchInput): SessionSearchHit[] {
 		const db = this.db;
-		if (!db) return [];
+		if (this.disposed || !db) return [];
 		const query = ftsQuery(input.query);
 		if (!query) return [];
 		const limit = Math.min(Math.max(Math.trunc(input.limit ?? 50), 1), 200);
@@ -348,7 +363,11 @@ export class SessionHistorySearchService {
 	}
 
 	private async reconcile(db: SqliteDb): Promise<void> {
+		if (this.disposed || typeof this.host.listSessions !== "function") {
+			return;
+		}
 		const sessions = await this.host.listSessions(MAX_SESSIONS);
+		if (this.disposed) return;
 		const liveIds = new Set(sessions.map((session) => session.sessionId));
 		const indexed = db
 			.prepare(
@@ -360,8 +379,10 @@ export class SessionHistorySearchService {
 		);
 
 		for (const session of sessions) {
+			if (this.disposed) return;
 			if (this.isSessionSuppressed(session.sessionId)) continue;
 			const revision = await this.sourceRevision(session);
+			if (this.disposed) return;
 			if (this.isSessionSuppressed(session.sessionId)) continue;
 			const current = indexedById.get(session.sessionId);
 			if (
@@ -373,6 +394,7 @@ export class SessionHistorySearchService {
 			await this.indexSession(db, session, revision);
 		}
 
+		if (this.disposed) return;
 		for (const row of indexed) {
 			const sessionId = String(row.session_id);
 			if (!liveIds.has(sessionId) || this.isSessionSuppressed(sessionId)) {
@@ -404,10 +426,13 @@ export class SessionHistorySearchService {
 		session: SessionRecord,
 		revision: string,
 	): Promise<void> {
-		const messages = await this.host
-			.readSessionMessages(session.sessionId)
-			.catch(() => []);
-		if (this.removedDuringRefresh.has(session.sessionId)) return;
+		const messages =
+			typeof this.host.readSessionMessages === "function"
+				? await this.host.readSessionMessages(session.sessionId).catch(() => [])
+				: [];
+		if (this.disposed || this.removedDuringRefresh.has(session.sessionId)) {
+			return;
+		}
 		const title = sessionTitle(session);
 		const insert = db.prepare(
 			`INSERT INTO session_search (

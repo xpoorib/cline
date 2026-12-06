@@ -819,6 +819,7 @@ function App(props: TuiProps) {
 			onClearConversation: clearConversation,
 			onResumeSession: resumeSession,
 			onExportHistorySession: props.onExportHistorySession,
+			onExportCurrentSession: props.onExportCurrentSession,
 			onDeleteHistorySession: props.onDeleteHistorySession,
 			onCompact: props.onCompact,
 			onFork: props.onFork,
@@ -829,7 +830,10 @@ function App(props: TuiProps) {
 		(command, invocation) => {
 			const name = resolveSlashCommand(slashCommandRegistry, command)?.name;
 			// These act on the local session, not the cloud conversation on screen.
-			if (cloudActive && (name === "compact" || name === "fork")) {
+			if (
+				cloudActive &&
+				(name === "compact" || name === "fork" || name === "export")
+			) {
 				showToast(`/${name} isn't available in Cline Cloud yet.`);
 				return true;
 			}

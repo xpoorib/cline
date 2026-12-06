@@ -12,6 +12,7 @@ export type CommandPaletteAction =
 	| "undo"
 	| "clear"
 	| "history"
+	| "export"
 	| "help"
 	| "quit";
 
@@ -128,6 +129,13 @@ const ACTION_ITEMS: Array<{
 		shortcut: "Opt+H",
 		description: "Resume a previous session",
 		keywords: ["history", "resume", "sessions"],
+	},
+	{
+		action: "export",
+		label: "Export Session",
+		shortcut: "Opt+E",
+		description: "Save the current conversation as Markdown",
+		keywords: ["export", "markdown", "html", "json", "transcript"],
 	},
 	{
 		action: "help",

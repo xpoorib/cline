@@ -46,10 +46,10 @@ export interface BrowserHubSocketLike {
 
 function commandLogContext(frame: HubCommandFrame) {
 	return {
-		command: frame.envelope.command,
-		requestId: frame.envelope.requestId,
-		clientId: frame.envelope.clientId,
-		sessionId: frame.envelope.sessionId,
+		command: frame.envelope?.command,
+		requestId: frame.envelope?.requestId,
+		clientId: frame.envelope?.clientId,
+		sessionId: frame.envelope?.sessionId,
 	};
 }
 
@@ -59,8 +59,11 @@ function commandErrorReply(
 	message: string,
 ): HubReplyEnvelope {
 	return {
-		version: frame.envelope.version,
-		requestId: frame.envelope.requestId,
+		version: frame.envelope?.version ?? "v1",
+		requestId:
+			typeof frame.envelope?.requestId === "string"
+				? frame.envelope.requestId
+				: undefined,
 		ok: false,
 		error: { code, message },
 	};
@@ -73,8 +76,15 @@ function registrationAuthority(
 ): HubConnectionAuthority {
 	const registration = (frame.envelope.payload ??
 		{}) as unknown as HubClientRegistration;
-	const envelopeClientId = frame.envelope.clientId?.trim();
-	const clientId = registration.clientId?.trim() || envelopeClientId;
+	const envelopeClientId =
+		typeof frame.envelope.clientId === "string"
+			? frame.envelope.clientId.trim()
+			: undefined;
+	const registrationClientId =
+		typeof registration.clientId === "string"
+			? registration.clientId.trim()
+			: undefined;
+	const clientId = registrationClientId || envelopeClientId;
 	if (!clientId || (envelopeClientId && clientId !== envelopeClientId)) {
 		throw new Error("Registration clientId must match the command connection");
 	}
@@ -172,6 +182,13 @@ export class BrowserWebSocketHubAdapter {
 						break;
 					}
 					case "command": {
+						if (
+							!frame.envelope ||
+							typeof frame.envelope !== "object" ||
+							typeof frame.envelope.command !== "string"
+						) {
+							throw new Error("Malformed command envelope");
+						}
 						let registration: HubConnectionAuthority | undefined;
 						if (authority && frame.envelope.command === "client.register") {
 							sendFrame({
@@ -184,10 +201,11 @@ export class BrowserWebSocketHubAdapter {
 							});
 							break;
 						}
-						if (
-							authority &&
-							frame.envelope.clientId?.trim() !== authority.clientId
-						) {
+						const frameClientId =
+							typeof frame.envelope.clientId === "string"
+								? frame.envelope.clientId.trim()
+								: undefined;
+						if (authority && frameClientId !== authority.clientId) {
 							sendFrame({
 								kind: "reply",
 								envelope: commandErrorReply(
@@ -352,7 +370,10 @@ export class BrowserWebSocketHubAdapter {
 							frame.envelope.command === "client.unregister" &&
 							reply.ok
 						) {
-							const clientId = frame.envelope.clientId?.trim();
+							const clientId =
+								typeof frame.envelope.clientId === "string"
+									? frame.envelope.clientId.trim()
+									: undefined;
 							if (clientId) {
 								registeredClientIds.delete(clientId);
 								void this.historyTransfers.close(historyOwner);
@@ -489,7 +510,12 @@ export class BrowserWebSocketHubAdapter {
 					typeof event.data === "string"
 						? safeJsonParse<HubTransportFrame>(event.data)
 						: undefined;
-				if (!parsed || parsed.kind !== "command") {
+				if (
+					!parsed ||
+					parsed.kind !== "command" ||
+					!parsed.envelope ||
+					typeof parsed.envelope !== "object"
+				) {
 					logHubMessage("error", "rejected malformed websocket frame", {
 						error,
 					});

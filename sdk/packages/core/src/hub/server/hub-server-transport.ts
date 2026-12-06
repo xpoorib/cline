@@ -310,6 +310,7 @@ export class HubServerTransport implements NativeHubTransport {
 	private readonly pendingProviderMutations = new Set<Promise<unknown>>();
 	private readonly plugins: PluginRegistry = getProcessPluginRegistry();
 	private unsubscribePluginStatus?: () => void;
+	private unsubscribeSessionHost?: () => void;
 
 	private readonly cloud: HubCloudSessionService;
 
@@ -509,27 +510,31 @@ export class HubServerTransport implements NativeHubTransport {
 				telemetry: options.telemetry,
 			});
 		}
-		this.sessionHost.subscribe((event: CoreSessionEvent) => {
-			void projectSessionEvent(this.ctx, event).catch((error) => {
-				logHubBoundaryError("session event handling failed", error);
-				captureSdkError(this.options.telemetry, {
-					component: "core",
-					operation: "hub.session_event_project",
-					error,
-					severity: "error",
-					handled: true,
-					context: {
-						eventType: event.type,
-						sessionId: event.payload.sessionId,
-					},
-				});
-			});
-			if (event.type === "ended") {
-				void this.sessionSearch.refreshNow().catch((error) => {
-					logHubBoundaryError("session search indexing failed", error);
-				});
-			}
-		});
+		if (typeof this.sessionHost.subscribe === "function") {
+			this.unsubscribeSessionHost = this.sessionHost.subscribe(
+				(event: CoreSessionEvent) => {
+					void projectSessionEvent(this.ctx, event).catch((error) => {
+						logHubBoundaryError("session event handling failed", error);
+						captureSdkError(this.options.telemetry, {
+							component: "core",
+							operation: "hub.session_event_project",
+							error,
+							severity: "error",
+							handled: true,
+							context: {
+								eventType: event.type,
+								sessionId: event.payload.sessionId,
+							},
+						});
+					});
+					if (event.type === "ended") {
+						void this.sessionSearch.refreshNow().catch((error) => {
+							logHubBoundaryError("session search indexing failed", error);
+						});
+					}
+				},
+			);
+		}
 	}
 
 	private async startAgendaTaskSession(
@@ -795,9 +800,11 @@ export class HubServerTransport implements NativeHubTransport {
 			"Hub shutting down before capability request was resolved.",
 		);
 		await this.cloud.dispose();
-		await this.sessionSearch.dispose();
 		await this.tasks.dispose();
 		await this.sessionHost.dispose("hub_server_stop");
+		this.unsubscribeSessionHost?.();
+		this.unsubscribeSessionHost = undefined;
+		await this.sessionSearch.dispose();
 		await this.schedules.dispose();
 		if (this.cronService) {
 			try {

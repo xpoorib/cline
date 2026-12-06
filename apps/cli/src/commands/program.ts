@@ -160,12 +160,16 @@ export function commanderToParsedArgs(program: Command): ParsedArgs {
 		result.autoApproveOverride = true;
 	}
 
-	// Timeout validation
+	// Timeout validation (0 disables timeout, matching --help default)
 	if (opts.timeout !== undefined) {
-		const raw = opts.timeout.trim();
-		const parsed = Number.parseInt(raw, 10);
-		if (raw && Number.isInteger(parsed) && parsed >= 1) {
-			result.timeoutSeconds = parsed;
+		const raw = String(opts.timeout).trim();
+		if (/^\d+$/.test(raw)) {
+			const parsed = Number.parseInt(raw, 10);
+			if (Number.isSafeInteger(parsed)) {
+				result.timeoutSeconds = parsed === 0 ? undefined : parsed;
+			} else {
+				result.invalidTimeoutSeconds = raw;
+			}
 		} else if (raw) {
 			result.invalidTimeoutSeconds = raw;
 		}
@@ -205,9 +209,9 @@ export function commanderToParsedArgs(program: Command): ParsedArgs {
 
 	// Retries (max consecutive mistakes) validation
 	if (opts.retries !== undefined) {
-		const raw = opts.retries.trim();
-		const parsed = Number.parseInt(raw, 10);
-		if (raw && Number.isInteger(parsed) && parsed >= 1) {
+		const raw = String(opts.retries).trim();
+		const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
+		if (Number.isSafeInteger(parsed) && parsed >= 1) {
 			result.retries = parsed;
 		} else if (raw) {
 			result.invalidRetries = raw;

@@ -772,7 +772,7 @@ function renderToolUseHTML(
 	result?: ToolResultContent,
 ): string {
 	const toolName = block.name;
-	const input = block.input;
+	const input = (block.input ?? {}) as Record<string, unknown>;
 
 	// Check for edit/write tools with diff
 	const isEdit = [
@@ -963,3 +963,253 @@ type DocumentLike = {
 		click(): void;
 	};
 };
+
+function fenceForCode(code: string): string {
+	let longest = 2;
+	const matches = code.match(/`+/g);
+	if (matches) {
+		for (const run of matches) {
+			if (run.length > longest) {
+				longest = run.length;
+			}
+		}
+	}
+	return "`".repeat(longest + 1);
+}
+
+function formatFencedCode(code: string, lang = ""): string {
+	const trimmed = code.replace(/\r\n/g, "\n").trimEnd();
+	const fence = fenceForCode(trimmed);
+	return `${fence}${lang}\n${trimmed}\n${fence}`;
+}
+
+function extractToolResultText(result: ToolResultContent | undefined): string {
+	if (!result) return "";
+	const raw = result.content;
+	if (typeof raw === "string") {
+		return raw.trim();
+	}
+	if (Array.isArray(raw)) {
+		return raw
+			.map((part) => {
+				if (typeof part === "string") return part;
+				if (part && typeof part === "object" && "text" in part) {
+					return typeof part.text === "string" ? part.text : "";
+				}
+				return "";
+			})
+			.filter(Boolean)
+			.join("\n")
+			.trim();
+	}
+	return "";
+}
+
+function renderToolUseMarkdown(
+	block: ToolUseContent,
+	result?: ToolResultContent,
+): string {
+	const toolName = block.name;
+	const input = (block.input ?? {}) as Record<string, unknown>;
+	const statusSuffix = result
+		? result.is_error
+			? " — Error"
+			: " — Success"
+		: "";
+
+	const sections: string[] = [];
+	const isEdit = [
+		"edit",
+		"write",
+		"apply_diff",
+		"str_replace_editor",
+		"replace_in_file",
+		"editor",
+	].some((t) => toolName.toLowerCase().includes(t));
+	const hasOldNew =
+		input.old_string !== undefined && input.new_string !== undefined;
+	const hasPathDiff = input.path !== undefined && input.new_text !== undefined;
+
+	if (isEdit && (hasOldNew || hasPathDiff)) {
+		const oldText = String(input.old_string ?? input.old_text ?? "");
+		const newText = String(input.new_string ?? input.new_text ?? "");
+		const filePath = String(input.file_path ?? input.path ?? "file");
+		const diffLines: string[] = [`--- a/${filePath}`, `+++ b/${filePath}`];
+		if (oldText) {
+			for (const line of oldText.split("\n")) {
+				diffLines.push(`-${line}`);
+			}
+		}
+		for (const line of newText.split("\n")) {
+			diffLines.push(`+${line}`);
+		}
+		sections.push(formatFencedCode(diffLines.join("\n"), "diff"));
+	} else if (
+		toolName.toLowerCase().includes("run_command") &&
+		Array.isArray(input.commands)
+	) {
+		const commandsText = input.commands
+			.map((cmd) => formatStructuredCommand(cmd))
+			.filter(Boolean)
+			.join("\n");
+		sections.push(formatFencedCode(commandsText, "sh"));
+	} else if (
+		toolName.toLowerCase().includes("read_file") &&
+		Array.isArray(input.file_paths)
+	) {
+		sections.push(
+			input.file_paths.map((fp) => `- \`${String(fp)}\``).join("\n"),
+		);
+	} else {
+		sections.push(formatFencedCode(JSON.stringify(input, null, 2), "json"));
+	}
+
+	const resultText = extractToolResultText(result);
+	if (resultText) {
+		const truncated =
+			resultText.length > 4000
+				? `${resultText.slice(0, 4000)}\n... [truncated]`
+				: resultText;
+		sections.push(`**Output:**\n\n${formatFencedCode(truncated)}`);
+	}
+
+	return [
+		"<details>",
+		`<summary>Tool: <code>${escapeHtml(toolName)}</code>${statusSuffix}</summary>`,
+		"",
+		sections.join("\n\n"),
+		"",
+		"</details>",
+	].join("\n");
+}
+
+function renderContentMarkdown(
+	content: string | ContentBlock[],
+	isUser: boolean,
+	toolResultsMap: Map<string, ToolResultContent>,
+): string {
+	if (typeof content === "string") {
+		return (isUser ? formatDisplayUserInput(content) : content).trim();
+	}
+
+	const rendered: string[] = [];
+	for (const block of content) {
+		switch (block.type) {
+			case "text": {
+				const text = (
+					isUser ? formatDisplayUserInput(block.text) : block.text
+				).trim();
+				if (text) {
+					rendered.push(text);
+				}
+				break;
+			}
+			case "tool_use":
+				rendered.push(
+					renderToolUseMarkdown(block, toolResultsMap.get(block.id)),
+				);
+				break;
+			case "tool_result":
+				break;
+			case "image":
+				rendered.push(`*[Attached image: ${block.mediaType}]*`);
+				break;
+			case "media":
+				rendered.push(
+					block.media.source.type === "url"
+						? `[Generated ${block.media.modality} (${block.media.mediaType})](${block.media.source.url})`
+						: `*[Generated ${block.media.modality}: ${block.media.mediaType}]*`,
+				);
+				break;
+		}
+	}
+	return rendered.join("\n\n");
+}
+
+/**
+ * Generate a clean, GitHub-flavored Markdown transcript of a conversation.
+ */
+export function generateConversationMarkdown(
+	data: ConversationHistory,
+	fileName: string,
+): string {
+	const displayMessages = projectSessionMessagesForDisplay(data.messages).map(
+		({ message }) => message,
+	);
+	const toolResultsMap = new Map<string, ToolResultContent>();
+	for (const msg of displayMessages) {
+		if (!isStringContent(msg.content)) {
+			for (const block of msg.content) {
+				if (block.type === "tool_result") {
+					toolResultsMap.set(block.tool_use_id, block);
+				}
+			}
+		}
+	}
+
+	const filteredMessages = displayMessages.filter((msg) => {
+		if (msg.role === "assistant") return true;
+		if (isStringContent(msg.content)) {
+			return msg.content.trim().length > 0;
+		}
+		return msg.content.some(
+			(block: ContentBlock) =>
+				block.type === "text" && block.text.trim().length > 0,
+		);
+	});
+
+	let totalCost = 0;
+	let totalInputTokens = 0;
+	let totalOutputTokens = 0;
+	for (const msg of data.messages) {
+		if (msg.metrics) {
+			totalCost += msg.metrics.cost ?? 0;
+			totalInputTokens += msg.metrics.inputTokens ?? 0;
+			totalOutputTokens += msg.metrics.outputTokens ?? 0;
+		}
+	}
+
+	const metadataLines: string[] = [
+		`- **Session:** \`${data.sessionId ?? fileName}\``,
+	];
+	if (data.updated_at) {
+		metadataLines.push(`- **Updated:** ${data.updated_at}`);
+	}
+	metadataLines.push(`- **Messages:** ${filteredMessages.length}`);
+	if (totalInputTokens > 0 || totalOutputTokens > 0) {
+		metadataLines.push(
+			`- **Tokens:** ${totalInputTokens.toLocaleString()} input / ${totalOutputTokens.toLocaleString()} output`,
+		);
+	}
+	if (totalCost > 0) {
+		metadataLines.push(`- **Cost:** $${totalCost.toFixed(4)}`);
+	}
+
+	const sections: string[] = [
+		`# Conversation Export — ${fileName}`,
+		"",
+		metadataLines.join("\n"),
+		"",
+		"---",
+	];
+
+	for (let index = 0; index < filteredMessages.length; index++) {
+		const msg = filteredMessages[index];
+		if (!msg) continue;
+		const isUser = msg.role === "user";
+		const prevMessage = index > 0 ? filteredMessages[index - 1] : undefined;
+		const hideHeader =
+			msg.role === "assistant" && prevMessage?.role === "assistant";
+		const body = renderContentMarkdown(msg.content, isUser, toolResultsMap);
+		if (!body) continue;
+
+		if (!hideHeader) {
+			const modelLabel =
+				!isUser && msg.modelInfo?.id ? ` (\`${msg.modelInfo.id}\`)` : "";
+			sections.push("", `## ${isUser ? "User" : "Assistant"}${modelLabel}`);
+		}
+		sections.push("", body);
+	}
+
+	return `${sections.join("\n").trimEnd()}\n`;
+}

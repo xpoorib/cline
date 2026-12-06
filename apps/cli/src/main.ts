@@ -791,6 +791,29 @@ export async function runCli(): Promise<void> {
 	}
 	setCurrentOutputMode(args.outputMode);
 
+	let stdinConsumed = false;
+	if (
+		args.outputMode === "json" &&
+		!args.interactive &&
+		!args.acpMode &&
+		!args.prompt &&
+		!process.stdin.isTTY &&
+		stdinHasPipedInput()
+	) {
+		stdinConsumed = true;
+		const chunks: Buffer[] = [];
+		for await (const chunk of process.stdin) {
+			chunks.push(chunk as Buffer);
+		}
+		const pipedInput = Buffer.concat(chunks).toString("utf-8").trim();
+		if (pipedInput) {
+			args = {
+				...args,
+				prompt: pipedInput,
+			};
+		}
+	}
+
 	if (args.outputMode === "json" && (args.interactive || !args.prompt)) {
 		writeErr(
 			"JSON output mode requires a prompt argument or piped stdin (interactive mode is unsupported)",
@@ -1055,11 +1078,6 @@ export async function runCli(): Promise<void> {
 			persistedReasoning: selectedProviderSettings?.reasoning,
 		});
 		const cliBuildInfo = getCliBuildInfo();
-		const { createCliLoggerAdapter } = await import("./logging/adapter");
-		const loggerAdapter = createCliLoggerAdapter({
-			runtime: "cli",
-			component: "main",
-		});
 		loggerAdapter.core.log("CLI run started", {
 			interactive: args.interactive === true,
 			hasPrompt: !!args.prompt?.trim(),
@@ -1152,7 +1170,12 @@ export async function runCli(): Promise<void> {
 		// Guard `isTTY` first so we never block on fd 0 when stdin is a terminal (and avoid
 		// redundant fstat work). `stdinHasPipedInput` also checks `isTTY`, but callers may hit
 		// inconsistent state in tests or embedded hosts.
-		if (!process.stdin.isTTY && stdinHasPipedInput() && !args.interactive) {
+		if (
+			!stdinConsumed &&
+			!process.stdin.isTTY &&
+			stdinHasPipedInput() &&
+			!args.interactive
+		) {
 			const chunks: Buffer[] = [];
 			for await (const chunk of process.stdin) {
 				chunks.push(chunk as Buffer);

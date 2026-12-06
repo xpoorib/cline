@@ -226,6 +226,7 @@ export interface TuiProps {
 		sessionId: string,
 		format: HistoryExportFormat,
 	) => Promise<string>;
+	onExportCurrentSession?: (format: HistoryExportFormat) => Promise<string>;
 	onDeleteHistorySession: (sessionId: string) => Promise<boolean>;
 	onCompact: () => Promise<InteractiveCompactionResult>;
 	onFork: () => Promise<

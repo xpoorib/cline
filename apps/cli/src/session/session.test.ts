@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	afterEach,
 	beforeAll,
@@ -324,5 +327,78 @@ describe("createCliCore", () => {
 		expect(rows).toEqual([
 			{ sessionId: "sess_full", workspaceRoot: "/tmp/workspace" },
 		]);
+	});
+
+	it("searches sessions via SessionHistorySearchService and disposes core", async () => {
+		const tempClineDir = await mkdtemp(join(tmpdir(), "cline-search-test-"));
+		const prevClineDir = process.env.CLINE_DIR;
+		process.env.CLINE_DIR = tempClineDir;
+		const dispose = vi.fn();
+		const list = vi.fn(async () => [
+			{
+				sessionId: "sess_search_1",
+				source: "cli" as const,
+				pid: 1,
+				startedAt: "2026-12-06T00:00:00.000Z",
+				status: "completed" as const,
+				interactive: true,
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				cwd: "/tmp/search-ws",
+				workspaceRoot: "/tmp/search-ws",
+				enableTools: true,
+				enableSpawn: false,
+				enableTeams: false,
+				isSubagent: false,
+				prompt: "Debug the OAuth token refresh flow",
+				updatedAt: "2026-12-06T00:05:00.000Z",
+			},
+		]);
+		const readMessages = vi.fn(async () => [
+			{
+				role: "assistant",
+				content: "Fixed OAuth refresh race condition in auth/token.ts",
+			},
+		]);
+		createCore.mockResolvedValueOnce({
+			runtimeAddress: "127.0.0.1:25463",
+			featureFlags: {
+				poll: featureFlagsPoll,
+				dispose: featureFlagsDispose,
+			},
+			start: vi.fn(),
+			send: vi.fn(),
+			getAccumulatedUsage: vi.fn(),
+			abort: vi.fn(),
+			stop: vi.fn(),
+			dispose,
+			get: vi.fn(),
+			list,
+			delete: vi.fn(),
+			update: vi.fn(),
+			readMessages,
+			readTranscript: vi.fn(),
+			ingestHookEvent: vi.fn(),
+			subscribe: vi.fn(),
+			updateSessionModel: vi.fn(),
+		});
+
+		try {
+			const hits = await sessionModule.searchSessions("OAuth refresh", {
+				limit: 5,
+				workspaceRoot: "/tmp/search-ws",
+			});
+
+			expect(hits).toHaveLength(1);
+			expect(hits[0]?.sessionId).toBe("sess_search_1");
+			expect(dispose).toHaveBeenCalledOnce();
+		} finally {
+			if (prevClineDir === undefined) {
+				delete process.env.CLINE_DIR;
+			} else {
+				process.env.CLINE_DIR = prevClineDir;
+			}
+			await rm(tempClineDir, { recursive: true, force: true });
+		}
 	});
 });

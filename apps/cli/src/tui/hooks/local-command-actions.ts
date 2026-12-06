@@ -13,11 +13,23 @@ export interface LocalSlashCommandActionInput {
 	invocation?: LocalSlashCommandInvocation;
 	runCompact: () => void;
 	runFork: () => void;
+	runExport?: (rawFormat?: string) => void | Promise<void>;
 	runUndo: () => Promise<void>;
 	clearConversation: () => Promise<void>;
 	openHelp: () => void;
 	openHistory: () => void;
 	exitCline: () => void;
+}
+
+function extractExportFormatArg(
+	invocation?: LocalSlashCommandInvocation,
+): string | undefined {
+	const raw = invocation?.text.trim();
+	if (!raw) return undefined;
+	const parts = raw.split(/\s+/u).filter(Boolean);
+	const slashIdx = parts.findIndex((part) => /^\/export$/iu.test(part));
+	const arg = slashIdx >= 0 ? parts[slashIdx + 1] : parts[1];
+	return arg?.trim() || undefined;
 }
 
 export function runLocalSlashCommandAction(
@@ -62,6 +74,14 @@ export function runLocalSlashCommandAction(
 	}
 	if (normalized === "fork") {
 		input.runFork();
+		return true;
+	}
+	if (normalized === "export") {
+		if (input.runExport) {
+			return Promise.resolve(
+				input.runExport(extractExportFormatArg(input.invocation)),
+			).then(() => true);
+		}
 		return true;
 	}
 	if (normalized === "undo") {
